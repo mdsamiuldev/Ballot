@@ -86,9 +86,10 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          CI_VERSION_CODE: ${{ 100 + github.run_number }}
           CI_VERSION_NAME: "1.0.${{ github.run_number }}"
         run: |
+          export CI_VERSION_CODE=$((100 + ${GITHUB_RUN_NUMBER:-1}))
+          echo "Using versionCode=$CI_VERSION_CODE versionName=$CI_VERSION_NAME"
           mkdir -p release-artifacts
           if [ "$HAS_KEYSTORE" = "true" ]; then
             echo "Building signed Release APK using GitHub Secrets..."
