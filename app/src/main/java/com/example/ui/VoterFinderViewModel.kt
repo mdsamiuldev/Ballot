@@ -59,10 +59,10 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
         viewModelScope.launch {
             repository.documentsFlow.collectLatest { docs ->
                 val currentId = _uiState.value.selectedDocumentId
-                val nextSelectedId = when {
-                    currentId != null && docs.any { it.id == currentId } -> currentId
-                    docs.isNotEmpty() -> docs.first().id
-                    else -> null
+                val nextSelectedId = if (currentId != null && docs.any { it.id == currentId }) {
+                    currentId
+                } else {
+                    null
                 }
                 _uiState.update {
                     it.copy(
@@ -70,15 +70,38 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
                         selectedDocumentId = nextSelectedId
                     )
                 }
-                triggerSearch(immediate = true)
+                if (nextSelectedId != null) {
+                    triggerSearch(immediate = true)
+                }
             }
         }
     }
 
     fun selectDocument(documentId: Long) {
         if (_uiState.value.selectedDocumentId == documentId) return
-        _uiState.update { it.copy(selectedDocumentId = documentId) }
+        _uiState.update {
+            it.copy(
+                selectedDocumentId = documentId,
+                searchQuery = "",
+                onlyStrongMatches = false
+            )
+        }
         triggerSearch(immediate = true)
+    }
+
+    fun goHome() {
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedDocumentId = null,
+                searchQuery = "",
+                onlyStrongMatches = false,
+                results = emptyList(),
+                bestAutoMatch = null,
+                isSearching = false,
+                viewerState = null
+            )
+        }
     }
 
     fun onSearchQueryChanged(query: String) {
@@ -91,51 +114,64 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
         triggerSearch(immediate = true)
     }
 
-    fun importPdf(uri: Uri) {
-        if (_uiState.value.importProgress != null) return
+    fun importPdfs(uris: List<Uri>) {
+        if (uris.isEmpty() || _uiState.value.importProgress != null) return
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    errorMessage = null,
-                    statusBanner = null,
-                    importProgress = ImportProgress(
-                        fileName = "পিডিএফ লোড হচ্ছে...",
-                        currentPage = 0,
-                        totalPages = 1,
-                        votersParsed = 0
+            var lastSuccessDoc: VoterDocumentEntity? = null
+            var totalImportedCount = 0
+
+            for (uri in uris) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = null,
+                        statusBanner = null,
+                        importProgress = ImportProgress(
+                            fileName = "পিডিএফ লোড হচ্ছে...",
+                            currentPage = 0,
+                            totalPages = 1,
+                            votersParsed = 0
+                        )
                     )
+                }
+
+                val result = repository.importPdf(uri) { progress ->
+                    _uiState.update { it.copy(importProgress = progress) }
+                }
+
+                result.fold(
+                    onSuccess = { importedDoc ->
+                        lastSuccessDoc = importedDoc
+                        totalImportedCount++
+                    },
+                    onFailure = { error ->
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = error.localizedMessage ?: "পিডিএফ ফাইল ইম্পোর্ট করতে সমস্যা হয়েছে।"
+                            )
+                        }
+                    }
                 )
             }
 
-            val result = repository.importPdf(uri) { progress ->
-                _uiState.update { it.copy(importProgress = progress) }
-            }
-
-            result.fold(
-                onSuccess = { importedDoc ->
-                    _uiState.update {
-                        it.copy(
-                            importProgress = null,
-                            selectedDocumentId = importedDoc.id,
-                            searchQuery = "",
-                            statusBanner = if (importedDoc.isScannedImagePdf) {
-                                "${importedDoc.title}: স্ক্যান করা ছবি পিডিএফ (টেক্সট পাওয়া যায়নি)।"
-                            } else {
-                                "${importedDoc.title} ইম্পোর্ট সম্পন্ন (${importedDoc.totalVoters} জন ভোটার)।"
-                            }
-                        )
-                    }
-                    triggerSearch(immediate = true)
-                },
-                onFailure = { error ->
-                    _uiState.update {
-                        it.copy(
-                            importProgress = null,
-                            errorMessage = error.localizedMessage ?: "পিডিএফ ফাইল ইম্পোর্ট করতে সমস্যা হয়েছে।"
-                        )
-                    }
+            if (lastSuccessDoc != null) {
+                val doc = lastSuccessDoc!!
+                val bannerText = when {
+                    totalImportedCount > 1 -> "$totalImportedCount টি পিডিএফ ইম্পোর্ট সম্পন্ন! এখন নাম লিখে সার্চ করুন।"
+                    doc.isScannedImagePdf -> "${doc.title}: স্ক্যান করা ছবি পিডিএফ (টেক্সট পাওয়া যায়নি)।"
+                    else -> "${doc.title} ইম্পোর্ট সম্পন্ন (${doc.totalVoters} জন ভোটার)।"
                 }
-            )
+                _uiState.update {
+                    it.copy(
+                        importProgress = null,
+                        selectedDocumentId = doc.id,
+                        searchQuery = "",
+                        statusBanner = bannerText
+                    )
+                }
+                triggerSearch(immediate = true)
+            } else {
+                _uiState.update { it.copy(importProgress = null) }
+            }
         }
     }
 
@@ -168,6 +204,9 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
 
     fun deleteDocument(document: VoterDocumentEntity) {
         viewModelScope.launch {
+            if (_uiState.value.selectedDocumentId == document.id) {
+                goHome()
+            }
             repository.deleteDocument(document)
         }
     }
@@ -225,7 +264,7 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
         searchJob = viewModelScope.launch {
             if (!immediate) {
                 _uiState.update { it.copy(isSearching = true) }
-                delay(80)
+                delay(70)
             }
 
             val query = _uiState.value.searchQuery

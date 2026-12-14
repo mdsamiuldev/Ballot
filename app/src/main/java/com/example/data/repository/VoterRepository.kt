@@ -36,12 +36,13 @@ class VoterRepository(
         uri: Uri,
         onProgress: (ImportProgress) -> Unit
     ): Result<VoterDocumentEntity> = withContext(Dispatchers.IO) {
+        var destFile: File? = null
         try {
             val fileName = resolveFileName(uri) ?: "voter_list_${System.currentTimeMillis()}.pdf"
             val title = fileName.substringBeforeLast('.').ifBlank { fileName }
 
             val pdfDir = File(context.filesDir, "voter_pdfs").apply { mkdirs() }
-            val destFile = File(pdfDir, "${UUID.randomUUID()}.pdf")
+            destFile = File(pdfDir, "${UUID.randomUUID()}.pdf")
 
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(destFile).use { output ->
@@ -56,54 +57,47 @@ class VoterRepository(
 
             onProgress(ImportProgress(fileName = fileName, currentPage = 0, totalPages = 1, votersParsed = 0))
 
-            // Insert preliminary document to obtain ID, then update with final counts
-            val placeholderDoc = VoterDocumentEntity(
+            // Parse completely BEFORE inserting into Room so documentsFlow never emits 0-voter state
+            // and ON DELETE CASCADE is never triggered by REPLACE.
+            val extracted = PdfVoterExtractor.extractFromFile(
+                context = context,
+                pdfFile = destFile,
+                documentId = 0L,
+                onProgress = { page, total, found ->
+                    onProgress(
+                        ImportProgress(
+                            fileName = fileName,
+                            currentPage = page,
+                            totalPages = total.coerceAtLeast(1),
+                            votersParsed = found
+                        )
+                    )
+                }
+            )
+
+            val doc = VoterDocumentEntity(
                 title = title,
                 fileName = fileName,
                 localFilePath = destFile.absolutePath,
-                pageCount = 0,
-                totalVoters = 0
-            )
-            val docId = dao.insertDocument(placeholderDoc)
-
-            val extracted = try {
-                PdfVoterExtractor.extractFromFile(
-                    context = context,
-                    pdfFile = destFile,
-                    documentId = docId,
-                    onProgress = { page, total, found ->
-                        onProgress(
-                            ImportProgress(
-                                fileName = fileName,
-                                currentPage = page,
-                                totalPages = total.coerceAtLeast(1),
-                                votersParsed = found
-                            )
-                        )
-                    }
-                )
-            } catch (e: Exception) {
-                dao.deleteDocumentById(docId)
-                destFile.delete()
-                return@withContext Result.failure(e)
-            }
-
-            // Batch insert parsed voter entries for smooth SQLite performance on 4,000+ rows
-            extracted.entries.chunked(500).forEach { batch ->
-                dao.insertEntries(batch)
-            }
-
-            val finalDoc = placeholderDoc.copy(
-                id = docId,
                 pageCount = extracted.pageCount,
                 totalVoters = extracted.entries.size,
                 isScannedImagePdf = extracted.isScannedImagePdf
             )
-            dao.insertDocument(finalDoc)
-            entryCache[docId] = extracted.entries
 
-            Result.success(finalDoc)
+            val docId = dao.saveDocumentWithEntries(doc, extracted.entries)
+            val boundEntries = extracted.entries.map { it.copy(documentId = docId) }
+
+            synchronized(entryCache) {
+                if (entryCache.size > 6) {
+                    val firstKey = entryCache.keys.firstOrNull()
+                    if (firstKey != null) entryCache.remove(firstKey)
+                }
+                entryCache[docId] = boundEntries
+            }
+
+            Result.success(doc.copy(id = docId))
         } catch (e: Exception) {
+            runCatching { destFile?.delete() }
             Result.failure(e)
         }
     }
@@ -122,10 +116,13 @@ class VoterRepository(
                 totalVoters = DemoVoterGenerator.seeds.size,
                 isScannedImagePdf = false
             )
-            val docId = dao.insertDocument(doc)
-            val entries = DemoVoterGenerator.buildDemoEntries(docId)
-            dao.insertEntries(entries)
-            entryCache[docId] = entries
+            val entries = DemoVoterGenerator.buildDemoEntries(0L)
+            val docId = dao.saveDocumentWithEntries(doc, entries)
+            val boundEntries = entries.map { it.copy(documentId = docId) }
+
+            synchronized(entryCache) {
+                entryCache[docId] = boundEntries
+            }
 
             Result.success(doc.copy(id = docId))
         } catch (e: Exception) {
@@ -148,24 +145,29 @@ class VoterRepository(
 
     suspend fun deleteDocument(document: VoterDocumentEntity) = withContext(Dispatchers.IO) {
         dao.deleteDocumentById(document.id)
-        entryCache.remove(document.id)
+        synchronized(entryCache) {
+            entryCache.remove(document.id)
+        }
         runCatching { File(document.localFilePath).delete() }
         Unit
     }
 
     private suspend fun getCachedOrLoadEntries(documentId: Long): List<VoterEntryEntity> {
         synchronized(entryCache) {
-            entryCache[documentId]?.let { return it }
+            val cached = entryCache[documentId]
+            if (!cached.isNullOrEmpty()) return cached
         }
         val loaded = withContext(Dispatchers.IO) {
             dao.getEntriesForDocument(documentId)
         }
         synchronized(entryCache) {
-            if (entryCache.size > 4) {
-                val firstKey = entryCache.keys.firstOrNull()
-                if (firstKey != null) entryCache.remove(firstKey)
+            if (loaded.isNotEmpty()) {
+                if (entryCache.size > 6) {
+                    val firstKey = entryCache.keys.firstOrNull()
+                    if (firstKey != null) entryCache.remove(firstKey)
+                }
+                entryCache[documentId] = loaded
             }
-            entryCache[documentId] = loaded
         }
         return loaded
     }

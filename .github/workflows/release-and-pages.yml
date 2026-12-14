@@ -107,6 +107,12 @@ jobs:
           fi
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
 
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vote-serial-apk
+          path: release-artifacts/*.apk
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:

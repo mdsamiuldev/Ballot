@@ -28,7 +28,7 @@ object VoterSearchEngine {
     ): List<VoterSearchResult> {
         val trimmed = rawQuery.trim()
         if (trimmed.isEmpty()) {
-            return entries.take(250).map {
+            return entries.take(300).map {
                 VoterSearchResult(
                     entry = it,
                     score = 0,
@@ -52,15 +52,16 @@ object VoterSearchEngine {
         val queryNormalizedFull = queryTokens.joinToString(" ")
         val queryPhoneticTokens = queryTokens.map { BengaliTextNormalizer.phoneticFold(it) }
         val queryPhoneticFull = queryPhoneticTokens.joinToString(" ")
+        val querySkeletonTokens = queryTokens.map { BengaliTextNormalizer.consonantSkeleton(it) }
 
-        val results = ArrayList<VoterSearchResult>(min(entries.size, 200))
+        val results = ArrayList<VoterSearchResult>(min(entries.size, 250))
 
         for (entry in entries) {
             val nameNorm = entry.normalizedName
             val nameTokens = if (nameNorm.isEmpty()) emptyList() else nameNorm.split(' ')
             val phoneticTokens = if (entry.phoneticName.isEmpty()) emptyList() else entry.phoneticName.split(' ')
+            val skeletonTokens = nameTokens.map { BengaliTextNormalizer.consonantSkeleton(it) }
 
-            // Check exact full match
             if (nameNorm == queryNormalizedFull) {
                 results.add(
                     VoterSearchResult(
@@ -87,30 +88,24 @@ object VoterSearchEngine {
                 continue
             }
 
-            // Token-by-token scoring
             var matchedCount = 0
             var tokenScore = 0
-            var exactTokenHits = 0
-            var phoneticHits = 0
 
             for (idx in queryTokens.indices) {
                 val qTok = queryTokens[idx]
                 val qPhon = queryPhoneticTokens[idx]
+                val qSkel = querySkeletonTokens[idx]
 
                 var bestTokScore = 0
                 for (nIdx in nameTokens.indices) {
                     val nTok = nameTokens[nIdx]
                     val nPhon = phoneticTokens.getOrNull(nIdx) ?: ""
+                    val nSkel = skeletonTokens.getOrNull(nIdx) ?: ""
 
                     val s = when {
-                        nTok == qTok -> {
-                            exactTokenHits++
-                            120
-                        }
-                        nPhon == qPhon && qPhon.isNotEmpty() -> {
-                            phoneticHits++
-                            105
-                        }
+                        nTok == qTok -> 120
+                        nPhon == qPhon && qPhon.isNotEmpty() -> 105
+                        qSkel.length >= 2 && nSkel == qSkel -> 92
                         nTok.startsWith(qTok) || qTok.startsWith(nTok) -> 85
                         nPhon.startsWith(qPhon) && qPhon.length >= 2 -> 75
                         nTok.contains(qTok) && qTok.length >= 2 -> 60
@@ -126,7 +121,6 @@ object VoterSearchEngine {
                 }
             }
 
-            // Also check voter number / father name / raw snippet if name had 0 hits or as fallback
             if (matchedCount == 0 && asciiDigitsQuery.isNotEmpty()) {
                 val voterDigits = BengaliTextNormalizer.bengaliDigitsToAscii(entry.voterNumber)
                 if (voterDigits.contains(asciiDigitsQuery)) {
@@ -144,17 +138,18 @@ object VoterSearchEngine {
             }
 
             if (matchedCount == 0) {
-                // Secondary check in father/husband/mother name
-                val familyNorm = BengaliTextNormalizer.normalizeForSearch(
-                    "${entry.fatherOrHusbandName} ${entry.motherName}"
+                // Secondary check in father/husband/mother name or raw PDF snippet
+                val fallbackNorm = BengaliTextNormalizer.normalizeForSearch(
+                    "${entry.fatherOrHusbandName} ${entry.motherName} ${entry.rawSnippet}"
                 )
-                if (queryTokens.all { familyNorm.contains(it) }) {
+                val fallbackHits = queryTokens.count { fallbackNorm.contains(it) }
+                if (fallbackHits > 0 && (!onlyStrongMatches || fallbackHits == queryTokens.size)) {
                     results.add(
                         VoterSearchResult(
                             entry = entry,
-                            score = 1_500,
+                            score = 1_200 + fallbackHits * 300,
                             matchQuality = MatchQuality.PARTIAL_MATCH,
-                            matchedTokenCount = queryTokens.size,
+                            matchedTokenCount = fallbackHits,
                             totalQueryTokens = queryTokens.size
                         )
                     )
@@ -171,7 +166,6 @@ object VoterSearchEngine {
                 else -> MatchQuality.PARTIAL_MATCH
             }
 
-            // Bonus for matching all tokens and having similar token count (avoids extra unrelated middle names outranking exact fit)
             val lengthPenalty = abs(nameTokens.size - queryTokens.size) * 15
             val orderedBonus = if (allTokensMatched && nameNorm.contains(queryNormalizedFull)) 500 else 0
             val baseTier = when (quality) {

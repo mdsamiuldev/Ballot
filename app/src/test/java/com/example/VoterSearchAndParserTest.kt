@@ -86,4 +86,14 @@ class VoterSearchAndParserTest {
         assertEquals(2481, autoTarget.first().entry.serialNumber)
         assertEquals(2, autoTarget.first().entry.pageNumber)
     }
+
+    @Test
+    fun visualOrderBengaliMatchesLogicalQuery() {
+        // Simulate scrambled PDF pre-base kar order (ব + ি + শ + র)
+        val brokenPdfName = "মোহাম্মদ ব\u09BFশর হোসাইন"
+        val entries = listOf(makeVoter(10, 55, "৫৫", brokenPdfName))
+        val found = VoterSearchEngine.search(entries, "বশির")
+        assertEquals(1, found.size)
+        assertEquals(55, found.first().entry.serialNumber)
+    }
 }

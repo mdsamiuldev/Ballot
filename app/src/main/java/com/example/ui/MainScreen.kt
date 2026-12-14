@@ -4,9 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,9 +33,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.Info
@@ -78,6 +84,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.VoterDocumentEntity
 import com.example.domain.search.BengaliTextNormalizer
 import com.example.ui.components.BestAutoMatchCard
 import com.example.ui.components.EmptyOnboardingContent
@@ -101,17 +108,26 @@ fun MainScreen(
 
     var showPdfSheet by remember { mutableStateOf(false) }
 
+    // System back button returns to Main / Home Page when inside any PDF or Demo
+    BackHandler(
+        enabled = uiState.selectedDocument != null && uiState.viewerState == null && !showPdfSheet
+    ) {
+        viewModel.goHome()
+    }
+
     val pdfPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
             }
-            viewModel.importPdf(uri)
+            viewModel.importPdfs(uris)
         }
     }
 
@@ -146,6 +162,7 @@ fun MainScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideScreen = maxWidth >= 680.dp
+            val activeDoc = uiState.selectedDocument
 
             Scaffold(
                 contentWindowInsets = WindowInsets.safeDrawing,
@@ -155,17 +172,33 @@ fun MainScreen(
                         colors = TopAppBarDefaults.topAppBarColors(
                             containerColor = MaterialTheme.colorScheme.background
                         ),
+                        navigationIcon = {
+                            if (activeDoc != null) {
+                                IconButton(
+                                    onClick = { viewModel.goHome() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("back_to_home_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "মেইন পেজে ফিরে যান"
+                                    )
+                                }
+                            }
+                        },
                         title = {
                             Column {
                                 Text(
-                                    text = "ভোট সিরিয়াল",
+                                    text = if (activeDoc != null && !isWideScreen) activeDoc.title else "ভোট সিরিয়াল",
                                     style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                                val doc = uiState.selectedDocument
-                                if (doc != null && !isWideScreen) {
+                                if (activeDoc != null && !isWideScreen) {
                                     Text(
-                                        text = "${doc.title} (${BengaliTextNormalizer.asciiDigitsToBengali(doc.totalVoters.toString())} জন)",
+                                        text = "${BengaliTextNormalizer.asciiDigitsToBengali(activeDoc.totalVoters.toString())} জন ভোটার • ${BengaliTextNormalizer.asciiDigitsToBengali(activeDoc.pageCount.toString())} পৃষ্ঠা",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -197,7 +230,7 @@ fun MainScreen(
                     )
                 },
                 floatingActionButton = {
-                    if (!isWideScreen && uiState.documents.isNotEmpty()) {
+                    if (!isWideScreen && activeDoc != null) {
                         FloatingActionButton(
                             onClick = { launchPdfPicker() },
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -234,7 +267,6 @@ fun MainScreen(
                         )
                     }
 
-                    // Main search and serial workspace
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -256,15 +288,25 @@ fun MainScreen(
                                 }
                             }
 
-                            val activeDoc = uiState.selectedDocument
                             if (activeDoc == null) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    EmptyOnboardingContent(
+                                if (uiState.documents.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        EmptyOnboardingContent(
+                                            onImportClick = { launchPdfPicker() },
+                                            onLoadDemoClick = viewModel::loadDemoVoterList
+                                        )
+                                    }
+                                } else {
+                                    HomeSavedPdfsContent(
+                                        documents = uiState.documents,
+                                        isImporting = uiState.importProgress != null,
                                         onImportClick = { launchPdfPicker() },
-                                        onLoadDemoClick = viewModel::loadDemoVoterList
+                                        onLoadDemoClick = viewModel::loadDemoVoterList,
+                                        onOpenDocument = viewModel::selectDocument,
+                                        onDeleteDocument = viewModel::deleteDocument
                                     )
                                 }
                             } else {
@@ -328,7 +370,6 @@ fun MainScreen(
 
                                 Spacer(Modifier.height(8.dp))
 
-                                // Scanned PDF warning if image-only
                                 if (activeDoc.isScannedImagePdf) {
                                     Card(
                                         colors = CardDefaults.cardColors(
@@ -373,7 +414,6 @@ fun MainScreen(
                                     }
                                 }
 
-                                // Result count & strong match filter bar
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -522,6 +562,154 @@ fun MainScreen(
                 onPageChange = viewModel::changeViewerPage,
                 onClose = viewModel::closePageViewer
             )
+        }
+    }
+}
+
+@Composable
+private fun HomeSavedPdfsContent(
+    documents: List<VoterDocumentEntity>,
+    isImporting: Boolean,
+    onImportClick: () -> Unit,
+    onLoadDemoClick: () -> Unit,
+    onOpenDocument: (Long) -> Unit,
+    onDeleteDocument: (VoterDocumentEntity) -> Unit
+) {
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 6.dp, bottom = 32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("home_saved_pdfs_list")
+    ) {
+        item(key = "home_actions_card") {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(18.dp)) {
+                    Text(
+                        text = "ভোটের পিডিএফ যোগ করুন বা খুলুন",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "একসাথে এক বা একাধিক পিডিএফ ফাইল ইম্পোর্ট করুন, তারপর নিচের যেকোনো তালিকা খুলে নাম সার্চ করুন।",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = onImportClick,
+                        enabled = !isImporting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_import_pdf_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.UploadFile, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("নতুন পিডিএফ ইম্পোর্ট করুন")
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onLoadDemoClick,
+                        enabled = !isImporting,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(46.dp)
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_load_demo_button"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Science, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("ডেমো ভোটার তালিকা দিয়ে টেস্ট করুন")
+                    }
+                }
+            }
+        }
+
+        item(key = "home_list_header") {
+            Text(
+                text = "ইম্পোর্ট করা পিডিএফ (${BengaliTextNormalizer.asciiDigitsToBengali(documents.size.toString())}টি)",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.padding(top = 6.dp)
+            )
+        }
+
+        items(documents, key = { it.id }) { doc ->
+            Card(
+                onClick = { onOpenDocument(doc.id) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_pdf_card_${doc.id}"),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                ),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer,
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PictureAsPdf,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = doc.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val infoText = if (doc.isScannedImagePdf) {
+                            "স্ক্যান ছবি • ${BengaliTextNormalizer.asciiDigitsToBengali(doc.pageCount.toString())} পৃষ্ঠা"
+                        } else {
+                            "${BengaliTextNormalizer.asciiDigitsToBengali(doc.totalVoters.toString())} জন ভোটার • ${BengaliTextNormalizer.asciiDigitsToBengali(doc.pageCount.toString())} পৃষ্ঠা"
+                        }
+                        Text(
+                            text = infoText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onDeleteDocument(doc) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("home_delete_pdf_${doc.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "পিডিএফ মুছুন",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            }
         }
     }
 }

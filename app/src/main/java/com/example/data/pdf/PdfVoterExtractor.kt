@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.local.VoterEntryEntity
 import com.example.domain.search.BengaliTextNormalizer
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -31,6 +32,7 @@ private class ColumnAwareStripper : PDFTextStripper() {
     }
 
     override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+        super.writeString(text, textPositions)
         if (text.isNullOrBlank() || textPositions.isNullOrEmpty()) return
         val first = textPositions.first()
         val last = textPositions.last()
@@ -65,10 +67,12 @@ object PdfVoterExtractor {
     ): ExtractedPdfResult {
         ensureInit(context)
 
-        PDDocument.load(pdfFile).use { document ->
+        // Use temp-file buffered memory so large 3,000-4,000+ voter PDFs never OOM on mobile devices
+        PDDocument.load(pdfFile, MemoryUsageSetting.setupTempFileOnly()).use { document ->
             val totalPages = document.numberOfPages
             val allEntries = ArrayList<VoterEntryEntity>(totalPages * 20)
             var totalExtractedChars = 0
+            var lastReportedPage = 0
 
             val stripper = ColumnAwareStripper()
 
@@ -76,16 +80,20 @@ object PdfVoterExtractor {
                 stripper.chunks.clear()
                 stripper.startPage = pageIndex
                 stripper.endPage = pageIndex
-                stripper.getText(document)
+                val superText = stripper.getText(document).orEmpty()
 
                 val pageWidth = document.getPage(pageIndex - 1)?.mediaBox?.width ?: 595f
                 val orderedLines = reconstructColumnOrderedLines(stripper.chunks, pageWidth)
-                val joinedText = orderedLines.joinToString("\n")
+                val joinedText = if (orderedLines.isNotEmpty()) {
+                    orderedLines.joinToString("\n")
+                } else {
+                    superText
+                }
                 totalExtractedChars += joinedText.trim().length
 
                 val unicodeLines = BijoyToUnicode.maybeConvert(joinedText)
                     .lines()
-                    .map { it.trim() }
+                    .map { BengaliTextNormalizer.fixVisualOrderBengali(it.trim()) }
                     .filter { it.isNotEmpty() }
 
                 val pageEntries = parseLinesToVoterEntries(
@@ -94,7 +102,11 @@ object PdfVoterExtractor {
                     pageNumber = pageIndex
                 )
                 allEntries.addAll(pageEntries)
-                onProgress(pageIndex, totalPages, allEntries.size)
+
+                if (pageIndex == 1 || pageIndex == totalPages || pageIndex - lastReportedPage >= 2) {
+                    lastReportedPage = pageIndex
+                    onProgress(pageIndex, totalPages, allEntries.size)
+                }
             }
 
             val isScanned = totalPages > 0 && totalExtractedChars < 40 && allEntries.isEmpty()
@@ -112,7 +124,6 @@ object PdfVoterExtractor {
     ): List<String> {
         if (chunks.isEmpty()) return emptyList()
 
-        // Detect 3-column or 2-column voter grid layouts cleanly
         val mid = pageWidth * 0.50f
         val leftCount = chunks.count { it.xEnd < mid * 0.97f }
         val rightCount = chunks.count { it.xStart > mid * 1.03f }
@@ -173,16 +184,16 @@ object PdfVoterExtractor {
         return outputLines
     }
 
-    // Regexes for Bangladesh Election Commission & general voter list formats
-    private val standaloneSerialRegex = Regex("^([০-৯0-9]{1,5})[\\.\\)।:\\-\\s]*$")
-    private val leadingSerialWithNameRegex = Regex("^([০-৯0-9]{1,5})[\\.\\)।:\\-\\s]+(.+)$")
+    private val standaloneSerialRegex = Regex("^[#\\(\\[]?([০-৯0-9]{1,5})[\\)\\]\\.]?[\\.\\)।:\\-\\s]*$")
+    private val leadingSerialWithNameRegex = Regex("^[#\\(\\[]?([০-৯0-9]{1,5})[\\)\\]]?[\\.\\)।:\\-\\s]+(.+)$")
     private val labelNameRegex = Regex("(?:ভোটারের\\s*)?(?:নাম|Name)\\s*[:ঃ\\-]\\s*(.+)", RegexOption.IGNORE_CASE)
+    private val emptyNameLabelRegex = Regex("^(?:ভোটারের\\s*)?(?:নাম|Name)\\s*[:ঃ\\-]?\\s*$", RegexOption.IGNORE_CASE)
     private val labelSerialRegex = Regex("(?:ক্রমিক(?:\\s*নং)?|সিরিয়াল(?:\\s*নং)?|সিরিয়াল(?:\\s*নং)?|Sl\\.?\\s*No\\.?|Serial)\\s*[:ঃ\\-]?\\s*([০-৯0-9]{1,6})", RegexOption.IGNORE_CASE)
     private val labelVoterNoRegex = Regex("(?:ভোটার\\s*নং|আইডি|NID|Voter\\s*No\\.?)\\s*[:ঃ\\-]?\\s*([০-৯0-9]{4,20})", RegexOption.IGNORE_CASE)
     private val labelFatherRegex = Regex("(?:পিতা|স্বামী|Father(?:'s)?(?:\\s*Name)?|Husband)\\s*[:ঃ\\-]\\s*(.+)", RegexOption.IGNORE_CASE)
     private val labelMotherRegex = Regex("(?:মাতা|Mother(?:'s)?(?:\\s*Name)?)\\s*[:ঃ\\-]\\s*(.+)", RegexOption.IGNORE_CASE)
     private val labelExtraRegex = Regex("(?:ঠিকানা|পেশা|জন্ম\\s*তারিখ|Address|DOB)\\s*[:ঃ\\-]\\s*(.+)", RegexOption.IGNORE_CASE)
-    private val headerSkipRegex = Regex("^(?:ভোটার\\s*তালিকা|জেলা|উপজেলা|ইউনিয়ন|ইউনিয়ন|ওয়ার্ড|ওয়ার্ড|পৃষ্ঠা|Page\\s*\\d+|ভোট\\s*কেন্দ্র).*")
+    private val headerOnlyRegex = Regex("^(?:ভোটার\\s*তালিকা|জেলা|উপজেলা|ইউনিয়ন|ইউনিয়ন|পৃষ্ঠা|Page\\s*\\d+|ভোট\\s*কেন্দ্র)\\s*[:ঃ\\-]?\\s*[^:]{0,30}$")
 
     internal fun parseLinesToVoterEntries(
         lines: List<String>,
@@ -190,10 +201,12 @@ object PdfVoterExtractor {
         pageNumber: Int
     ): List<VoterEntryEntity> {
         val labeledEntries = parseLabeledFormat(lines, documentId, pageNumber)
-        if (labeledEntries.isNotEmpty()) return labeledEntries
-
         val numberedEntries = parseNumberedLineFormat(lines, documentId, pageNumber)
-        if (numberedEntries.isNotEmpty()) return numberedEntries
+
+        // Pick whichever structured parser captured more records cleanly on this page
+        if (labeledEntries.isNotEmpty() || numberedEntries.isNotEmpty()) {
+            return if (labeledEntries.size >= numberedEntries.size) labeledEntries else numberedEntries
+        }
 
         return parseFallbackLines(lines, documentId, pageNumber)
     }
@@ -206,6 +219,7 @@ object PdfVoterExtractor {
         val entries = ArrayList<VoterEntryEntity>()
 
         var pendingSerial: String? = null
+        var expectNameOnNextLine = false
         var currentName: String? = null
         var currentSerial: String? = null
         var currentVoterNo = ""
@@ -219,7 +233,7 @@ object PdfVoterExtractor {
             if (!name.isNullOrBlank() && name.length >= 2) {
                 val serialStr = (currentSerial ?: pendingSerial ?: "").trim()
                 val serialInt = BengaliTextNormalizer.bengaliDigitsToAscii(serialStr).toIntOrNull()
-                val serialDisplay = if (serialStr.isNotBlank()) serialStr else "—"
+                val serialDisplay = if (serialStr.isNotBlank()) serialStr else "পৃঃ $pageNumber"
                 entries.add(
                     VoterEntryEntity(
                         documentId = documentId,
@@ -238,6 +252,7 @@ object PdfVoterExtractor {
                 )
             }
             pendingSerial = null
+            expectNameOnNextLine = false
             currentName = null
             currentSerial = null
             currentVoterNo = ""
@@ -248,21 +263,18 @@ object PdfVoterExtractor {
         }
 
         for (line in lines) {
-            if (headerSkipRegex.matches(line)) continue
+            if (headerOnlyRegex.matches(line)) continue
 
             val serialLabelMatch = labelSerialRegex.find(line)
             val standaloneSerialMatch = standaloneSerialRegex.matchEntire(line)
             val nameMatch = labelNameRegex.find(line)
+            val emptyNameMatch = emptyNameLabelRegex.matches(line)
             val voterNoMatch = labelVoterNoRegex.find(line)
             val fatherMatch = labelFatherRegex.find(line)
             val motherMatch = labelMotherRegex.find(line)
             val extraMatch = labelExtraRegex.find(line)
 
-            if (serialLabelMatch != null && currentName != null) {
-                flushRecord()
-            } else if (standaloneSerialMatch != null && currentName != null) {
-                flushRecord()
-            } else if (nameMatch != null && currentName != null) {
+            if ((serialLabelMatch != null || standaloneSerialMatch != null || nameMatch != null || emptyNameMatch) && currentName != null) {
                 flushRecord()
             }
 
@@ -276,16 +288,33 @@ object PdfVoterExtractor {
                 currentSerial = serialLabelMatch.groupValues[1]
             }
 
+            if (emptyNameMatch) {
+                expectNameOnNextLine = true
+                currentRaw.add(line)
+                continue
+            }
+
+            if (expectNameOnNextLine && nameMatch == null && voterNoMatch == null && fatherMatch == null && motherMatch == null) {
+                currentName = line.trim()
+                expectNameOnNextLine = false
+                currentRaw.add(line)
+                continue
+            }
+            expectNameOnNextLine = false
+
             if (nameMatch != null) {
                 var extractedName = nameMatch.groupValues[1].trim()
-                // Strip trailing inline voter no if on same line
                 val inlineVoter = labelVoterNoRegex.find(extractedName)
                 if (inlineVoter != null) {
                     currentVoterNo = inlineVoter.groupValues[1]
                     extractedName = extractedName.substring(0, inlineVoter.range.first).trim()
                 }
-                // Check if line started with a serial number before "নাম:"
-                val preSerial = Regex("^([০-৯0-9]{1,5})[\\.\\)।\\s]+").find(line)
+                val inlineFather = labelFatherRegex.find(extractedName)
+                if (inlineFather != null) {
+                    currentFather = inlineFather.groupValues[1].trim()
+                    extractedName = extractedName.substring(0, inlineFather.range.first).trim()
+                }
+                val preSerial = Regex("^[#\\(\\[]?([০-৯0-9]{1,5})[\\)\\]]?[\\.\\)।\\s]+").find(line)
                 if (preSerial != null && currentSerial == null) {
                     currentSerial = preSerial.groupValues[1]
                 }
@@ -295,10 +324,10 @@ object PdfVoterExtractor {
             if (voterNoMatch != null && currentVoterNo.isBlank()) {
                 currentVoterNo = voterNoMatch.groupValues[1]
             }
-            if (fatherMatch != null) {
+            if (fatherMatch != null && currentFather.isBlank()) {
                 currentFather = fatherMatch.groupValues[1].trim()
             }
-            if (motherMatch != null) {
+            if (motherMatch != null && currentMother.isBlank()) {
                 currentMother = motherMatch.groupValues[1].trim()
             }
             if (extraMatch != null) {
@@ -317,17 +346,15 @@ object PdfVoterExtractor {
     ): List<VoterEntryEntity> {
         val entries = ArrayList<VoterEntryEntity>()
         for (line in lines) {
-            if (headerSkipRegex.matches(line)) continue
+            if (headerOnlyRegex.matches(line)) continue
             val match = leadingSerialWithNameRegex.matchEntire(line) ?: continue
             val serialRaw = match.groupValues[1]
             val rest = match.groupValues[2].trim()
             if (rest.length < 2) continue
 
-            // Ignore likely dates or years like 2024 or 1990 when alone
             val asciiSerial = BengaliTextNormalizer.bengaliDigitsToAscii(serialRaw).toIntOrNull()
             if (asciiSerial == null || asciiSerial <= 0 || asciiSerial > 99999) continue
 
-            // Try to extract embedded voter ID (10-17 digits) if present in the row
             val idMatch = Regex("\\b([০-৯0-9]{10,17})\\b").find(rest)
             val voterId = idMatch?.groupValues?.get(1) ?: ""
             val cleanName = if (idMatch != null) {
@@ -360,7 +387,7 @@ object PdfVoterExtractor {
     ): List<VoterEntryEntity> {
         val entries = ArrayList<VoterEntryEntity>()
         for (line in lines) {
-            if (line.length < 3 || headerSkipRegex.matches(line)) continue
+            if (line.length < 2 || headerOnlyRegex.matches(line)) continue
             val hasLetters = line.any { it.isLetter() || it in '\u0980'..'\u09FF' }
             if (!hasLetters) continue
 
@@ -372,7 +399,7 @@ object PdfVoterExtractor {
                     documentId = documentId,
                     serialNumber = serialInt,
                     serialDisplay = anyNum ?: "পৃঃ $pageNumber",
-                    name = line.take(120),
+                    name = line.take(140),
                     pageNumber = pageNumber,
                     normalizedName = BengaliTextNormalizer.normalizeForSearch(line),
                     phoneticName = BengaliTextNormalizer.phoneticFold(line),
