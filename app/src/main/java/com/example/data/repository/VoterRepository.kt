@@ -10,6 +10,7 @@ import com.example.data.pdf.DemoVoterGenerator
 import com.example.data.pdf.PdfVoterExtractor
 import com.example.domain.search.VoterSearchEngine
 import com.example.domain.search.VoterSearchResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -57,8 +58,6 @@ class VoterRepository(
 
             onProgress(ImportProgress(fileName = fileName, currentPage = 0, totalPages = 1, votersParsed = 0))
 
-            // Parse completely BEFORE inserting into Room so documentsFlow never emits 0-voter state
-            // and ON DELETE CASCADE is never triggered by REPLACE.
             val extracted = PdfVoterExtractor.extractFromFile(
                 context = context,
                 pdfFile = destFile,
@@ -85,20 +84,29 @@ class VoterRepository(
             )
 
             val docId = dao.saveDocumentWithEntries(doc, extracted.entries)
-            val boundEntries = extracted.entries.map { it.copy(documentId = docId) }
+            // Reload entries with their unique Room-generated primary keys so LazyColumn keys never collide
+            val persistedEntries = dao.getEntriesForDocument(docId)
 
             synchronized(entryCache) {
                 if (entryCache.size > 6) {
                     val firstKey = entryCache.keys.firstOrNull()
                     if (firstKey != null) entryCache.remove(firstKey)
                 }
-                entryCache[docId] = boundEntries
+                entryCache[docId] = persistedEntries
             }
 
             Result.success(doc.copy(id = docId))
-        } catch (e: Exception) {
+        } catch (ce: CancellationException) {
             runCatching { destFile?.delete() }
-            Result.failure(e)
+            throw ce
+        } catch (t: Throwable) {
+            runCatching { destFile?.delete() }
+            Result.failure(
+                IllegalStateException(
+                    t.localizedMessage ?: "পিডিএফ ফাইলটি প্রসেস করতে সমস্যা হয়েছে।",
+                    t
+                )
+            )
         }
     }
 
@@ -118,15 +126,17 @@ class VoterRepository(
             )
             val entries = DemoVoterGenerator.buildDemoEntries(0L)
             val docId = dao.saveDocumentWithEntries(doc, entries)
-            val boundEntries = entries.map { it.copy(documentId = docId) }
+            val persistedEntries = dao.getEntriesForDocument(docId)
 
             synchronized(entryCache) {
-                entryCache[docId] = boundEntries
+                entryCache[docId] = persistedEntries
             }
 
             Result.success(doc.copy(id = docId))
-        } catch (e: Exception) {
-            Result.failure(e)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(t)
         }
     }
 
@@ -173,9 +183,11 @@ class VoterRepository(
     }
 
     private fun resolveFileName(uri: Uri): String? {
-        return context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (nameIdx != -1 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
-        } ?: uri.lastPathSegment
+        return runCatching {
+            context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx != -1 && cursor.moveToFirst()) cursor.getString(nameIdx) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment
     }
 }

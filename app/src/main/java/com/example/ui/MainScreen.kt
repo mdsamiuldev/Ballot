@@ -3,7 +3,6 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,15 +28,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
@@ -119,20 +119,18 @@ fun MainScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
         if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                runCatching {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-            }
             viewModel.importPdfs(uris)
         }
     }
 
     fun launchPdfPicker() {
-        pdfPickerLauncher.launch(arrayOf("application/pdf"))
+        runCatching {
+            pdfPickerLauncher.launch(arrayOf("application/pdf", "application/x-pdf"))
+        }.onFailure {
+            coroutineScope.launch {
+                snackbarHostState.showSnackbar("ফাইল ম্যানেজার খোলা যায়নি। অনুগ্রহ করে আবার চেষ্টা করুন।")
+            }
+        }
     }
 
     fun copySerialToClipboard(serial: String) {
@@ -406,7 +404,7 @@ fun MainScreen(
                                                 onClick = { viewModel.openPageViewer(activeDoc, 1) },
                                                 modifier = Modifier.minimumInteractiveComponentSize()
                                             ) {
-                                                Icon(Icons.Default.MenuBook, contentDescription = null)
+                                                Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null)
                                                 Spacer(Modifier.width(6.dp))
                                                 Text("পিডিএফ পাতা খুলুন")
                                             }
@@ -448,7 +446,7 @@ fun MainScreen(
                                                 .testTag("browse_pdf_pages_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.MenuBook,
+                                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
                                                 contentDescription = null,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -524,7 +522,10 @@ fun MainScreen(
                                             }
                                         }
 
-                                        items(listItems, key = { it.entry.id }) { result ->
+                                        itemsIndexed(
+                                            items = listItems,
+                                            key = { index, result -> "${result.entry.id}_$index" }
+                                        ) { _, result ->
                                             VoterResultCard(
                                                 result = result,
                                                 searchQuery = uiState.searchQuery,

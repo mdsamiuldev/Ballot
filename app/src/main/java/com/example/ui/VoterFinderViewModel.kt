@@ -58,11 +58,12 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
     init {
         viewModelScope.launch {
             repository.documentsFlow.collectLatest { docs ->
-                val currentId = _uiState.value.selectedDocumentId
-                val nextSelectedId = if (currentId != null && docs.any { it.id == currentId }) {
-                    currentId
-                } else {
-                    null
+                val stateSnapshot = _uiState.value
+                val currentId = stateSnapshot.selectedDocumentId
+                val nextSelectedId = when {
+                    currentId != null && docs.any { it.id == currentId } -> currentId
+                    currentId != null && stateSnapshot.importProgress != null -> currentId
+                    else -> null
                 }
                 _uiState.update {
                     it.copy(
@@ -70,7 +71,7 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
                         selectedDocumentId = nextSelectedId
                     )
                 }
-                if (nextSelectedId != null) {
+                if (nextSelectedId != null && docs.any { it.id == nextSelectedId }) {
                     triggerSearch(immediate = true)
                 }
             }
@@ -153,8 +154,8 @@ class VoterFinderViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
 
-            if (lastSuccessDoc != null) {
-                val doc = lastSuccessDoc!!
+            val doc = lastSuccessDoc
+            if (doc != null) {
                 val bannerText = when {
                     totalImportedCount > 1 -> "$totalImportedCount টি পিডিএফ ইম্পোর্ট সম্পন্ন! এখন নাম লিখে সার্চ করুন।"
                     doc.isScannedImagePdf -> "${doc.title}: স্ক্যান করা ছবি পিডিএফ (টেক্সট পাওয়া যায়নি)।"

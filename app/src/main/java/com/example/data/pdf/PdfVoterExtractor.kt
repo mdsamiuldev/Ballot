@@ -67,54 +67,69 @@ object PdfVoterExtractor {
     ): ExtractedPdfResult {
         ensureInit(context)
 
-        // Use temp-file buffered memory so large 3,000-4,000+ voter PDFs never OOM on mobile devices
-        PDDocument.load(pdfFile, MemoryUsageSetting.setupTempFileOnly()).use { document ->
-            val totalPages = document.numberOfPages
-            val allEntries = ArrayList<VoterEntryEntity>(totalPages * 20)
-            var totalExtractedChars = 0
-            var lastReportedPage = 0
+        val scratchDir = File(context.cacheDir, "pdfbox_scratch").apply { mkdirs() }
+        val memorySetting = MemoryUsageSetting.setupMixed(8L * 1024L * 1024L).setTempDir(scratchDir)
 
-            val stripper = ColumnAwareStripper()
-
-            for (pageIndex in 1..totalPages) {
-                stripper.chunks.clear()
-                stripper.startPage = pageIndex
-                stripper.endPage = pageIndex
-                val superText = stripper.getText(document).orEmpty()
-
-                val pageWidth = document.getPage(pageIndex - 1)?.mediaBox?.width ?: 595f
-                val orderedLines = reconstructColumnOrderedLines(stripper.chunks, pageWidth)
-                val joinedText = if (orderedLines.isNotEmpty()) {
-                    orderedLines.joinToString("\n")
-                } else {
-                    superText
+        try {
+            PDDocument.load(pdfFile, memorySetting).use { document ->
+                if (document.isEncrypted) {
+                    // Attempt empty-password decryption for owner-locked printable PDFs
+                    runCatching { document.setAllSecurityToBeRemoved(true) }
                 }
-                totalExtractedChars += joinedText.trim().length
+                val totalPages = document.numberOfPages
+                val allEntries = ArrayList<VoterEntryEntity>(totalPages * 20)
+                var totalExtractedChars = 0
+                var lastReportedPage = 0
 
-                val unicodeLines = BijoyToUnicode.maybeConvert(joinedText)
-                    .lines()
-                    .map { BengaliTextNormalizer.fixVisualOrderBengali(it.trim()) }
-                    .filter { it.isNotEmpty() }
+                val stripper = ColumnAwareStripper()
 
-                val pageEntries = parseLinesToVoterEntries(
-                    lines = unicodeLines,
-                    documentId = documentId,
-                    pageNumber = pageIndex
+                for (pageIndex in 1..totalPages) {
+                    stripper.chunks.clear()
+                    stripper.startPage = pageIndex
+                    stripper.endPage = pageIndex
+                    val superText = runCatching { stripper.getText(document) }.getOrNull().orEmpty()
+
+                    val pageWidth = runCatching {
+                        document.getPage(pageIndex - 1)?.mediaBox?.width
+                    }.getOrNull()?.takeIf { it > 0f } ?: 595f
+
+                    val orderedLines = reconstructColumnOrderedLines(stripper.chunks, pageWidth)
+                    val joinedText = if (orderedLines.isNotEmpty()) {
+                        orderedLines.joinToString("\n")
+                    } else {
+                        superText
+                    }
+                    totalExtractedChars += joinedText.trim().length
+
+                    val unicodeLines = BijoyToUnicode.maybeConvert(joinedText)
+                        .lines()
+                        .map { BengaliTextNormalizer.fixVisualOrderBengali(it.trim()) }
+                        .filter { it.isNotEmpty() }
+
+                    val pageEntries = parseLinesToVoterEntries(
+                        lines = unicodeLines,
+                        documentId = documentId,
+                        pageNumber = pageIndex
+                    )
+                    allEntries.addAll(pageEntries)
+
+                    if (pageIndex == 1 || pageIndex == totalPages || pageIndex - lastReportedPage >= 2) {
+                        lastReportedPage = pageIndex
+                        onProgress(pageIndex, totalPages, allEntries.size)
+                    }
+                }
+
+                val isScanned = totalPages > 0 && totalExtractedChars < 40 && allEntries.isEmpty()
+                return ExtractedPdfResult(
+                    pageCount = totalPages,
+                    isScannedImagePdf = isScanned,
+                    entries = allEntries
                 )
-                allEntries.addAll(pageEntries)
-
-                if (pageIndex == 1 || pageIndex == totalPages || pageIndex - lastReportedPage >= 2) {
-                    lastReportedPage = pageIndex
-                    onProgress(pageIndex, totalPages, allEntries.size)
-                }
             }
-
-            val isScanned = totalPages > 0 && totalExtractedChars < 40 && allEntries.isEmpty()
-            return ExtractedPdfResult(
-                pageCount = totalPages,
-                isScannedImagePdf = isScanned,
-                entries = allEntries
-            )
+        } catch (ipe: com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException) {
+            throw IllegalStateException("এই পিডিএফ ফাইলটি পাসওয়ার্ড লক করা — খোলা যায়নি।", ipe)
+        } finally {
+            runCatching { scratchDir.listFiles()?.forEach { it.delete() } }
         }
     }
 

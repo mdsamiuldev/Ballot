@@ -88,10 +88,13 @@ fun PdfPageViewerOverlay(
                 if (!file.exists()) error("পিডিএফ ফাইল খুঁজে পাওয়া যায়নি।")
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
                     PdfRenderer(pfd).use { renderer ->
+                        if (renderer.pageCount <= 0) error("পিডিএফ-এ কোনো পৃষ্ঠা পাওয়া যায়নি।")
                         val pageIdx = (viewerState.currentPage - 1).coerceIn(0, renderer.pageCount - 1)
                         renderer.openPage(pageIdx).use { page ->
-                            val targetWidth = (page.width * 2.2f).toInt().coerceIn(800, 2200)
-                            val targetHeight = (page.height * (targetWidth.toFloat() / page.width)).toInt()
+                            val safeW = page.width.coerceAtLeast(1)
+                            val safeH = page.height.coerceAtLeast(1)
+                            val targetWidth = (safeW * 2.2f).toInt().coerceIn(800, 2200)
+                            val targetHeight = (safeH * (targetWidth.toFloat() / safeW)).toInt().coerceIn(200, 3200)
                             val bmp = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
                             bmp.eraseColor(AndroidColor.WHITE)
                             page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -104,7 +107,6 @@ fun PdfPageViewerOverlay(
 
         rendered.fold(
             onSuccess = {
-                bitmap?.recycle()
                 bitmap = it
                 isLoading = false
             },
@@ -117,7 +119,6 @@ fun PdfPageViewerOverlay(
 
     DisposableEffect(Unit) {
         onDispose {
-            bitmap?.recycle()
             bitmap = null
         }
     }
