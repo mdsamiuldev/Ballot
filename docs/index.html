@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ভোট সিরিয়াল — ভোটার তালিকা পিডিএফ সার্চ অ্যাপ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f9f7;
+      --surface: #ffffff;
+      --surface-soft: #e7efea;
+      --primary: #046b58;
+      --primary-dark: #004e3f;
+      --primary-container: #c3f2e5;
+      --amber: #d97706;
+      --amber-soft: #fef3c7;
+      --ink: #141d1a;
+      --muted: #4b5e58;
+      --border: #cbd9d3;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: "Hind Siliguri", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at top right, #d7efe7 0%, var(--bg) 42%);
+      color: var(--ink);
+      line-height: 1.65;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 64px;
+    }
+
+    .topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 32px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 46px;
+      height: 46px;
+      border-radius: 14px;
+      background: var(--primary);
+      color: #ffffff;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 20px;
+      box-shadow: 0 8px 20px rgba(4, 107, 88, 0.22);
+    }
+
+    .brand-title {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .brand-sub {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--primary-container);
+      color: #002019;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      font-family: "JetBrains Mono", "Hind Siliguri", monospace;
+    }
+
+    .hero {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 26px;
+      padding: 36px 28px;
+      box-shadow: 0 18px 40px rgba(20, 29, 26, 0.06);
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 28px;
+      align-items: center;
+    }
+
+    @media (max-width: 760px) {
+      .hero {
+        grid-template-columns: 1fr;
+        padding: 26px 20px;
+      }
+    }
+
+    .pill {
+      display: inline-block;
+      background: var(--amber-soft);
+      color: #78350f;
+      font-weight: 700;
+      font-size: 0.85rem;
+      padding: 4px 12px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+
+    h1 {
+      font-size: clamp(1.8rem, 3.2vw, 2.45rem);
+      line-height: 1.25;
+      margin-bottom: 14px;
+      color: var(--ink);
+    }
+
+    .lead {
+      color: var(--muted);
+      font-size: 1.05rem;
+      margin-bottom: 24px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: var(--primary);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 1.05rem;
+      padding: 14px 24px;
+      border-radius: 16px;
+      transition: transform 0.15s ease, background 0.15s ease;
+      box-shadow: 0 10px 24px rgba(4, 107, 88, 0.25);
+    }
+
+    .btn-primary:hover {
+      background: var(--primary-dark);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: var(--surface-soft);
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 600;
+      padding: 14px 18px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+    }
+
+    .meta-note {
+      margin-top: 12px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+
+    .preview-card {
+      background: linear-gradient(155deg, #046b58 0%, #02493b 100%);
+      color: #ffffff;
+      border-radius: 22px;
+      padding: 22px;
+      box-shadow: 0 16px 32px rgba(4, 107, 88, 0.22);
+    }
+
+    .preview-label {
+      font-size: 0.8rem;
+      opacity: 0.85;
+      margin-bottom: 8px;
+    }
+
+    .preview-search {
+      background: rgba(255, 255, 255, 0.96);
+      color: var(--ink);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-weight: 600;
+      margin-bottom: 14px;
+      font-size: 0.95rem;
+    }
+
+    .preview-match {
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      border-radius: 16px;
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .serial-box {
+      background: #fef3c7;
+      color: #451a03;
+      border-radius: 12px;
+      padding: 8px 12px;
+      text-align: center;
+      min-width: 78px;
+    }
+
+    .serial-box small {
+      display: block;
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+
+    .serial-box strong {
+      font-family: "JetBrains Mono", "Hind Siliguri", monospace;
+      font-size: 1.3rem;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-top: 28px;
+    }
+
+    .feature-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 20px;
+    }
+
+    .feature-card h3 {
+      font-size: 1.08rem;
+      margin-bottom: 6px;
+      color: var(--primary);
+    }
+
+    .feature-card p {
+      font-size: 0.93rem;
+      color: var(--muted);
+    }
+
+    .steps {
+      margin-top: 28px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+    }
+
+    .steps h2 {
+      font-size: 1.25rem;
+      margin-bottom: 14px;
+    }
+
+    .step-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      list-style: none;
+    }
+
+    .step-list li {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      font-size: 0.94rem;
+    }
+
+    .step-num {
+      display: inline-block;
+      background: var(--primary);
+      color: #ffffff;
+      width: 26px;
+      height: 26px;
+      line-height: 26px;
+      text-align: center;
+      border-radius: 8px;
+      font-weight: 700;
+      margin-right: 8px;
+    }
+
+    footer {
+      text-align: center;
+      margin-top: 32px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">ভ</div>
+        <div>
+          <div class="brand-title">ভোট সিরিয়াল (Vote Serial)</div>
+          <div class="brand-sub">অফলাইন ভোটার তালিকা PDF সার্চ অ্যাপ</div>
+        </div>
+      </div>
+      <div class="badge" id="versionBadge">Android APK • Latest</div>
+    </header>
+
+    <section class="hero">
+      <div>
+        <span class="pill">১০০% অফলাইন • দ্রুত ও নির্ভুল</span>
+        <h1>ভোটার তালিকা PDF থেকে মুহূর্তেই খুঁজে নিন সঠিক সিরিয়াল নাম্বার</h1>
+        <p class="lead">
+          হাজার হাজার নামের বিশাল পিডিএফ ফাইলে আর পৃষ্ঠা উল্টে খুঁজতে হবে না। একবার PDF ইম্পোর্ট করুন, এরপর নামের আংশিক বা পুরো নাম লিখলেই সব মিল এবং আপনার সঠিক সিরিয়াল নাম্বার অটো বের হয়ে আসবে।
+        </p>
+
+        <div class="cta-row">
+          <a class="btn-primary" id="downloadApkBtn" href="https://github.com" target="_blank" rel="noopener">
+            ⬇ APK ডাউনলোড করুন
+          </a>
+          <a class="btn-secondary" id="allReleasesBtn" href="https://github.com" target="_blank" rel="noopener">
+            সব রিলিজ দেখুন
+          </a>
+        </div>
+        <p class="meta-note" id="buildInfoNote">
+          Android 7.0+ (API 24+) সাপোর্টেড • কোনো ইন্টারনেট বা লগইন ছাড়াই কাজ করে।
+        </p>
+      </div>
+
+      <aside class="preview-card" aria-label="অ্যাপ প্রিভিউ">
+        <div class="preview-label">অটো সেরা মিল উদাহরণ</div>
+        <div class="preview-search">🔍 মোঃ বশির হোসেন</div>
+        <div class="preview-match">
+          <div class="serial-box">
+            <small>সিরিয়াল নং</small>
+            <strong>২৪৮১</strong>
+          </div>
+          <div>
+            <div style="font-weight: 700; font-size: 1.05rem;">মোহাম্মদ বশির হোসাইন</div>
+            <div style="font-size: 0.85rem; opacity: 0.9;">পিতা: আলতাফ হোসেন • পৃষ্ঠা ৪২</div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="grid">
+      <article class="feature-card">
+        <h3>অটো স্মার্ট নাম ম্যাচিং</h3>
+        <p>মোঃ/মোহাম্মদ কিংবা হোসাইন/হোসেন বানানের পার্থক্য থাকলেও সঠিক নামটি সবার উপরে অটো খুঁজে দেয়।</p>
+      </article>
+      <article class="feature-card">
+        <h3>কলাম-সচেতন PDF রিডার</h3>
+        <p>২ বা ৩ কলামের নির্বাচন কমিশনের বড় PDF তালিকাও নির্ভুলভাবে পড়ে আলাদা আলাদা ভোটার হিসেবে সাজায়।</p>
+      </article>
+      <article class="feature-card">
+        <h3>মূল PDF পাতা ভিউয়ার</h3>
+        <p>যেকোনো ফলাফলে ট্যাপ করলেই জুমযোগ্য মূল PDF পাতাটি খুলে যায়, ফলে সরাসরি তালিকার সাথে মিলিয়ে নেওয়া যায়।</p>
+      </article>
+      <article class="feature-card">
+        <h3>ডেমো টেস্ট সুবিধা</h3>
+        <p>হাতের কাছে PDF না থাকলেও অ্যাপের ভেতরের ডেমো ভোটার তালিকা দিয়ে সাথে সাথে সার্চ টেস্ট করা যায়।</p>
+      </article>
+    </section>
+
+    <section class="steps">
+      <h2>ফোনে ইনস্টল করার সহজ নিয়ম</h2>
+      <ol class="step-list">
+        <li><span class="step-num">১</span>উপরের <strong>APK ডাউনলোড করুন</strong> বাটনে ট্যাপ করে ফাইলটি নামান।</li>
+        <li><span class="step-num">২</span>ফাইলে ট্যাপ করে <em>Install unknown apps</em> অনুমতি চাইলে Allow দিন।</li>
+        <li><span class="step-num">৩</span>অ্যাপ খুলে আপনার ভোটার তালিকার PDF সিলেক্ট করুন অথবা ডেমো দিয়ে টেস্ট করুন।</li>
+      </ol>
+    </section>
+
+    <footer>
+      ভোট সিরিয়াল (Vote Serial) • Open-Source Android Utility
+    </footer>
+  </main>
+
+  <script>
+    (async function hydrateReleaseLinks() {
+      const downloadBtn = document.getElementById("downloadApkBtn");
+      const allReleasesBtn = document.getElementById("allReleasesBtn");
+      const versionBadge = document.getElementById("versionBadge");
+      const buildInfoNote = document.getElementById("buildInfoNote");
+
+      // Derive GitHub repo fallback from *.github.io/<repo>
+      const host = window.location.hostname;
+      const pathParts = window.location.pathname.split("/").filter(Boolean);
+      if (host.endsWith(".github.io") && pathParts.length > 0) {
+        const owner = host.replace(".github.io", "");
+        const repo = pathParts[0];
+        const fallbackReleases = `https://github.com/${owner}/${repo}/releases/latest`;
+        downloadBtn.href = fallbackReleases;
+        allReleasesBtn.href = `https://github.com/${owner}/${repo}/releases`;
+      }
+
+      try {
+        const res = await fetch("./release.json", { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.apkUrl) {
+          downloadBtn.href = data.apkUrl;
+        }
+        if (data.releasesPageUrl) {
+          allReleasesBtn.href = data.releasesPageUrl;
+        }
+        if (data.versionTag) {
+          versionBadge.textContent = `${data.versionTag} • ${data.buildType || "APK"}`;
+        }
+        if (data.apkName) {
+          buildInfoNote.textContent = `ফাইল: ${data.apkName} • Android 7.0+ (অফলাইন সাপোর্টেড)`;
+        }
+      } catch (_) {
+        // Fallback links already configured
+      }
+    })();
+  </script>
+</body>
+</html>

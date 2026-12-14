@@ -1,0 +1,6 @@
+{
+  "name": "ভোট সিরিয়াল",
+  "description": "ভোটের পিডিএফ ফাইল ইম্পোর্ট করে নাম সার্চ করে দ্রুত ভোটার সিরিয়াল নাম্বার ও তথ্য খুঁজে বের করার অফলাইন অ্যান্ড্রয়েড অ্যাপ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
